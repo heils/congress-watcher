@@ -533,7 +533,7 @@ def check_all() -> tuple[list[dict], dict]:
     for f in all_filings:
         doc_id = f["doc_id"]
         doc_url = f["doc_url"]
-        if cold_start and f["filing_date"] < cutoff_date:
+        if f["filing_date"] < cutoff_date:
             continue
         if doc_id in seen_doc_ids or is_filing_seen_supabase(doc_id, doc_url):
             continue
@@ -716,20 +716,41 @@ def build_email_html(items: list[dict], stats: dict, csv_added: int) -> str:
 
 
 def send_email_smtp(subject: str, plain: str, html_body: str) -> None:
+    sender = EMAIL_SENDER.strip()
+    recipient = EMAIL_RECIPIENT.strip()
+    password = re.sub(r"\s+", "", EMAIL_PASSWORD)
+    log.info(
+        f"SMTP config: host={SMTP_HOST}, sender={sender!r}, recipient={recipient!r}, "
+        f"password_len={len(password)}"
+    )
+
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
-    msg["From"] = f"Congress Watcher <{EMAIL_SENDER}>"
-    msg["To"] = EMAIL_RECIPIENT
+    msg["From"] = f"Congress Watcher <{sender}>"
+    msg["To"] = recipient
     msg.attach(MIMEText(plain, "plain", "utf-8"))
     msg.attach(MIMEText(html_body, "html", "utf-8"))
 
-    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as server:
+    # Try implicit SSL (465) first, then fall back to STARTTLS (587)
+    try:
+        log.info(f"Trying SMTP_SSL {SMTP_HOST}:465...")
+        with smtplib.SMTP_SSL(SMTP_HOST, 465, timeout=30) as server:
+            server.ehlo()
+            server.login(sender, password)
+            server.sendmail(sender, [recipient], msg.as_string())
+        log.info(f"Digest email sent via SMTP_SSL ({SMTP_HOST}:465): {subject}")
+        return
+    except Exception as e:
+        log.warning(f"SMTP_SSL {SMTP_HOST}:465 failed: {type(e).__name__}: {e}")
+
+    log.info(f"Falling back to SMTP STARTTLS {SMTP_HOST}:587...")
+    with smtplib.SMTP(SMTP_HOST, 587, timeout=30) as server:
         server.ehlo()
         server.starttls()
         server.ehlo()
-        server.login(EMAIL_SENDER, EMAIL_PASSWORD)
-        server.sendmail(EMAIL_SENDER, [EMAIL_RECIPIENT], msg.as_string())
-    log.info(f"Digest email sent via SMTP ({SMTP_HOST}:{SMTP_PORT}): {subject}")
+        server.login(sender, password)
+        server.sendmail(sender, [recipient], msg.as_string())
+    log.info(f"Digest email sent via SMTP STARTTLS ({SMTP_HOST}:587): {subject}")
 
 
 def send_email(items: list[dict], stats: dict, csv_added: int) -> None:
