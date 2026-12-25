@@ -1,1 +1,62 @@
+name: House PTR Watcher
 
+on:
+  schedule:
+    - cron: '0 23 * * *'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore seen filings cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            seen_filings.json
+            US_House_Financial_Disclosures.csv
+          key: house-ptr-${{ github.run_id }}
+          restore-keys: |
+            house-ptr-
+
+      - name: Run watcher
+        env:
+          RUN_ONCE: "true"
+          LOOKBACK_DAYS: "7"
+          MAX_FILINGS_PER_RUN: "50"
+          EMAIL_RECIPIENT: ${{ secrets.EMAIL_RECIPIENT }}
+          EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          SMTP_HOST: "smtp.gmail.com"
+          SMTP_PORT: "587"
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: python watcher.py
+
+      - name: Upload CSV artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: US_House_Financial_Disclosures
+          path: US_House_Financial_Disclosures.csv
+          if-no-files-found: ignore
+
+      - name: Save seen filings & CSV cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            seen_filings.json
+            US_House_Financial_Disclosures.csv
+          key: house-ptr-${{ github.run_id }}
