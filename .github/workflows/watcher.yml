@@ -38,6 +38,10 @@ jobs:
           LOOKBACK_DAYS: "7"
           MAX_FILINGS_PER_RUN: "50"
           EMAIL_RECIPIENT: ${{ secrets.EMAIL_RECIPIENT }}
+          EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          SMTP_HOST: "smtp.gmail.com"
+          SMTP_PORT: "587"
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           # Optional: uncomment if using Supabase for cluster alerts
           # SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
