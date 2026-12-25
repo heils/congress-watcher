@@ -27,9 +27,9 @@ jobs:
           path: |
             seen_filings.json
             US_House_Financial_Disclosures.csv
-          key: house-ptr-${{ github.run_id }}
+          key: house-ptr-v2-${{ github.run_id }}
           restore-keys: |
-            house-ptr-
+            house-ptr-v2-
 
       - name: Run watcher
         env:
@@ -59,4 +59,4 @@ jobs:
           path: |
             seen_filings.json
             US_House_Financial_Disclosures.csv
-          key: house-ptr-${{ github.run_id }}
+          key: house-ptr-v2-${{ github.run_id }}
