@@ -10,6 +10,9 @@ from collections import Counter
 from datetime import datetime, timedelta
 from itertools import groupby
 from pathlib import Path
+import smtplib
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 
 import pypdf
 import requests
@@ -52,6 +55,10 @@ CSV_HEADERS = [
 EMAIL_RECIPIENT = os.environ.get("EMAIL_RECIPIENT", "")
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 EMAIL_FROM = os.environ.get("EMAIL_FROM", "Congress Watcher <onboarding@resend.dev>")
+EMAIL_SENDER = os.environ.get("EMAIL_SENDER", "")
+EMAIL_PASSWORD = os.environ.get("EMAIL_PASSWORD", "")
+SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
 
 # Optional Supabase credentials (enables cross-run DB persistence & cluster alerts)
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
@@ -708,9 +715,26 @@ def build_email_html(items: list[dict], stats: dict, csv_added: int) -> str:
 </body></html>"""
 
 
+def send_email_smtp(subject: str, plain: str, html_body: str) -> None:
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = f"Congress Watcher <{EMAIL_SENDER}>"
+    msg["To"] = EMAIL_RECIPIENT
+    msg.attach(MIMEText(plain, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as server:
+        server.ehlo()
+        server.starttls()
+        server.ehlo()
+        server.login(EMAIL_SENDER, EMAIL_PASSWORD)
+        server.sendmail(EMAIL_SENDER, [EMAIL_RECIPIENT], msg.as_string())
+    log.info(f"Digest email sent via SMTP ({SMTP_HOST}:{SMTP_PORT}): {subject}")
+
+
 def send_email(items: list[dict], stats: dict, csv_added: int) -> None:
-    if not EMAIL_RECIPIENT or not RESEND_API_KEY:
-        log.warning("EMAIL_RECIPIENT or RESEND_API_KEY not set — skipping email send.")
+    if not EMAIL_RECIPIENT:
+        log.warning("EMAIL_RECIPIENT not set — skipping email send.")
         return
     today_str = datetime.utcnow().strftime("%Y-%m-%d")
     if items:
@@ -727,24 +751,36 @@ def send_email(items: list[dict], stats: dict, csv_added: int) -> None:
     else:
         subject = f"House PTR Digest ({today_str}) — No New Filings"
         plain = "No new Periodic Transaction Reports found during this check."
-    payload = {
-        "from": EMAIL_FROM,
-        "to": EMAIL_RECIPIENT,
-        "subject": subject,
-        "html": build_email_html(items, stats, csv_added),
-        "text": plain,
-    }
-    resp = requests.post(
-        "https://api.resend.com/emails",
-        json=payload,
-        headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
-        timeout=30,
-    )
-    if resp.status_code in (200, 201):
-        log.info(f"Digest email sent via Resend: {subject}")
-    else:
+
+    html_body = build_email_html(items, stats, csv_added)
+
+    if RESEND_API_KEY:
+        payload = {
+            "from": EMAIL_FROM,
+            "to": EMAIL_RECIPIENT,
+            "subject": subject,
+            "html": html_body,
+            "text": plain,
+        }
+        resp = requests.post(
+            "https://api.resend.com/emails",
+            json=payload,
+            headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
+            timeout=30,
+        )
+        if resp.status_code in (200, 201):
+            log.info(f"Digest email sent via Resend: {subject}")
+            return
         log.error(f"Failed to send email via Resend ({resp.status_code}): {resp.text}")
-        resp.raise_for_status()
+        if not (EMAIL_SENDER and EMAIL_PASSWORD):
+            resp.raise_for_status()
+            return
+        log.warning("Falling back to SMTP...")
+
+    if EMAIL_SENDER and EMAIL_PASSWORD:
+        send_email_smtp(subject, plain, html_body)
+    else:
+        log.warning("Neither RESEND_API_KEY nor EMAIL_SENDER/EMAIL_PASSWORD set — skipping email send.")
 
 
 def run() -> None:
