@@ -4,7 +4,10 @@ on:
   schedule:
     - cron: '0 23 * * *'    # daily ~23:00 UTC (~5:00 PM CST / 6:00 PM CDT America/Winnipeg)
   workflow_dispatch:          # allow manual trigger from GitHub UI
-
+concurrency:
+  group: congress-watcher-${{ github.ref }}
+  cancel-in-progress: true
+  
 jobs:
   check:
     runs-on: ubuntu-latest
