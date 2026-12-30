@@ -1,1 +1,96 @@
+name: House PTR Historical Backfill
 
+on:
+  workflow_dispatch:
+    inputs:
+      year:
+        description: "Year to backfill (2016–2025)"
+        required: true
+        type: choice
+        options:
+          - "2025"
+          - "2024"
+          - "2023"
+          - "2022"
+          - "2021"
+          - "2020"
+          - "2019"
+          - "2018"
+          - "2017"
+          - "2016"
+      max_filings:
+        description: "Max filings to parse (default 3000)"
+        required: false
+        default: "3000"
+
+jobs:
+  backfill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore per-year cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            seen_filings_${{ github.event.inputs.year }}.json
+            US_House_Financial_Disclosures_${{ github.event.inputs.year }}.csv
+          key: house-ptr-hist-${{ github.event.inputs.year }}-${{ github.run_id }}
+          restore-keys: |
+            house-ptr-hist-${{ github.event.inputs.year }}-
+
+      - name: Run historical backfill for ${{ github.event.inputs.year }}
+        env:
+          TARGET_YEAR: ${{ github.event.inputs.year }}
+          RUN_ONCE: "true"
+          LOOKBACK_DAYS: "6000"
+          MAX_FILINGS_PER_RUN: ${{ github.event.inputs.max_filings || '3000' }}
+          PDF_REQUEST_DELAY_SEC: "0.2"
+          STATE_FILE: seen_filings_${{ github.event.inputs.year }}.json
+          CSV_FILE: US_House_Financial_Disclosures_${{ github.event.inputs.year }}.csv
+          EMAIL_RECIPIENT: ${{ secrets.EMAIL_RECIPIENT }}
+          EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          SMTP_HOST: "smtp.gmail.com"
+          SMTP_PORT: "587"
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: |
+          python - << 'EOF'
+          import os, watcher
+          year = int(os.environ["TARGET_YEAR"])
+          _orig_fetch = watcher.fetch_all_house_ptr_filings
+          watcher.fetch_all_house_ptr_filings = lambda _years: _orig_fetch([year])
+          _orig_smtp = watcher.send_email_smtp
+          def _hist_smtp(subject, plain, html_body):
+              subject = f"House PTR Historical Backfill ({year}) — " + subject.split(" — ", 1)[-1]
+              return _orig_smtp(subject, plain, html_body)
+          watcher.send_email_smtp = _hist_smtp
+          watcher.run()
+          EOF
+
+      - name: Upload per-year CSV artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: US_House_Financial_Disclosures_${{ github.event.inputs.year }}
+          path: US_House_Financial_Disclosures_${{ github.event.inputs.year }}.csv
+          if-no-files-found: ignore
+
+      - name: Save per-year cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            seen_filings_${{ github.event.inputs.year }}.json
+            US_House_Financial_Disclosures_${{ github.event.inputs.year }}.csv
+          key: house-ptr-hist-${{ github.event.inputs.year }}-${{ github.run_id }}
