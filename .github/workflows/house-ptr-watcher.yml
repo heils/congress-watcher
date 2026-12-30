@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: '0 23 * * *'
   workflow_dispatch:
+    inputs:
+      lookback_days:
+        description: "Days back to scan (default 7 for daily cron)"
+        required: false
+        default: "7"
+      max_filings:
+        description: "Max filings to parse per run (default 50 for daily cron)"
+        required: false
+        default: "50"
 
 jobs:
   check:
@@ -34,8 +43,8 @@ jobs:
       - name: Run watcher
         env:
           RUN_ONCE: "true"
-          LOOKBACK_DAYS: "7"
-          MAX_FILINGS_PER_RUN: "50"
+          LOOKBACK_DAYS: ${{ github.event.inputs.lookback_days || '7' }}
+          MAX_FILINGS_PER_RUN: ${{ github.event.inputs.max_filings || '50' }}
           EMAIL_RECIPIENT: ${{ secrets.EMAIL_RECIPIENT }}
           EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
