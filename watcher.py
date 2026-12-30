@@ -13,6 +13,9 @@ from pathlib import Path
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+import gzip
+from email import encoders
+from email.mime.base import MIMEBase
 
 import pypdf
 import requests
@@ -724,12 +727,31 @@ def send_email_smtp(subject: str, plain: str, html_body: str) -> None:
         f"password_len={len(password)}"
     )
 
-    msg = MIMEMultipart("alternative")
+    msg = MIMEMultipart("mixed")
     msg["Subject"] = subject
     msg["From"] = f"Congress Watcher <{sender}>"
     msg["To"] = recipient
-    msg.attach(MIMEText(plain, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    alt = MIMEMultipart("alternative")
+    alt.attach(MIMEText(plain, "plain", "utf-8"))
+    alt.attach(MIMEText(html_body, "html", "utf-8"))
+    msg.attach(alt)
+
+    if CSV_FILE.exists() and CSV_FILE.stat().st_size > 0:
+        raw_bytes = CSV_FILE.read_bytes()
+        if len(raw_bytes) > 20 * 1024 * 1024:
+            payload = gzip.compress(raw_bytes)
+            attach_name = f"{CSV_FILE.name}.gz"
+            maintype, subtype = "application", "gzip"
+        else:
+            payload = raw_bytes
+            attach_name = CSV_FILE.name
+            maintype, subtype = "text", "csv"
+        part = MIMEBase(maintype, subtype)
+        part.set_payload(payload)
+        encoders.encode_base64(part)
+        part.add_header("Content-Disposition", "attachment", filename=attach_name)
+        msg.attach(part)
+        log.info(f"Attached CSV file {attach_name} ({len(payload)} bytes)")
 
     # Try implicit SSL (465) first, then fall back to STARTTLS (587)
     try:
